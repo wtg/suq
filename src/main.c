@@ -5,7 +5,11 @@
  * a single key or a modifier chord, so the chair never has to reach for the
  * mouse while running a meeting.
  */
+#define _POSIX_C_SOURCE 200809L
+
+#include <errno.h>
 #include <math.h>
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -13,6 +17,9 @@
 #include <time.h>
 
 #include "raylib.h"
+
+#define GLFW_INCLUDE_NONE
+#include "external/glfw/include/GLFW/glfw3.h"
 
 #include "queue.h"
 
@@ -30,7 +37,11 @@
 #define HISTORY		64
 #define FONT_CACHE	48
 #define STATUS_SECONDS	3.0
+#define STATUS_FADE	0.4
 #define FLASH_SECONDS	0.9
+#define CARET_STEADY	0.6	/* caret stays on this long after typing */
+#define CARET_PERIOD	1.1
+#define CARET_ON	0.65
 
 /* Key names in the platform's idiom: "⇧⌘Z" on a Mac, else "Ctrl+Shift+Z". */
 #define K_MOD		keyname("\u2318", "Ctrl+")
@@ -134,6 +145,12 @@ static const char	*face_path[FACE_COUNT];
 static int		 codepoints[512];
 static int		 codepoint_count;
 
+static pthread_t	 waker;
+static pthread_mutex_t	 waker_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t	 waker_cond = PTHREAD_COND_INITIALIZER;
+static double		 waker_deadline;	/* wall clock; 0 for none */
+static bool		 waker_quit;
+
 static double		 wall_now(void);
 static void		 say(const char *, ...);
 static void		 flash(int);
@@ -206,6 +223,9 @@ static float		 draw_panel(float, float, float);
 static void		 draw_help(float);
 static void		 draw_reset(float);
 static void		 draw(void);
+static void		*waker_main(void *);
+static void		 waker_set(double);
+static void		 schedule_wake(void);
 
 /*
  * Small utilities.
@@ -214,7 +234,10 @@ static void		 draw(void);
 static double
 wall_now(void)
 {
-	return (double)time(NULL);
+	struct timespec	ts;
+
+	clock_gettime(CLOCK_REALTIME, &ts);
+	return (double)ts.tv_sec + ts.tv_nsec / 1e9;
 }
 
 static void
@@ -1508,7 +1531,7 @@ draw_prompt(float s, float x, float w, float y, float h)
 
 	/* Steady while typing, then a slow blink. */
 	since = GetTime() - input_changed_at;
-	if (since < 0.6 || fmod(since, 1.1) < 0.65) {
+	if (since < CARET_STEADY || fmod(since, CARET_PERIOD) < CARET_ON) {
 		DrawRectangleRec((Rectangle){ snap(tx + 1 * s), text_y + 1 * s,
 		    fmaxf(2 * s, 1), size }, C_ACCENT);
 	}
@@ -1556,8 +1579,8 @@ draw_footer(float s, float x0, float x1, float y)
 
 	if ((age = GetTime() - status_at) < STATUS_SECONDS) {
 		alpha = 1;
-		if (age > STATUS_SECONDS - 0.4) {
-			alpha = (float)((STATUS_SECONDS - age) / 0.4);
+		if (age > STATUS_SECONDS - STATUS_FADE) {
+			alpha = (float)((STATUS_SECONDS - age) / STATUS_FADE);
 		}
 		draw_text(FACE_SANS, size, 0,
 		    fit(FACE_SANS, size, status, max_x - x0), x0, y,
@@ -1763,6 +1786,86 @@ draw(void)
 	}
 }
 
+/*
+ * Idle waiting.  Between input events the loop sleeps in EndDrawing() rather
+ * than redrawing at 60 fps.  raylib's wait has no timeout, so a helper thread
+ * posts an empty GLFW event when the screen next needs to change: the timer
+ * ticking over, the caret blinking or the status line starting to fade.
+ */
+
+static void *
+waker_main(void *arg)
+{
+	struct timespec	ts;
+	double		deadline;
+
+	(void)arg;
+	pthread_mutex_lock(&waker_lock);
+	while (!waker_quit) {
+		if (waker_deadline == 0) {
+			pthread_cond_wait(&waker_cond, &waker_lock);
+			continue;
+		}
+		deadline = waker_deadline;
+		ts.tv_sec = (time_t)deadline;
+		ts.tv_nsec = (long)((deadline - (double)ts.tv_sec) * 1e9);
+		if (pthread_cond_timedwait(&waker_cond, &waker_lock, &ts) ==
+		    ETIMEDOUT && waker_deadline == deadline) {
+			waker_deadline = 0;
+			glfwPostEmptyEvent();
+		}
+	}
+	pthread_mutex_unlock(&waker_lock);
+	return NULL;
+}
+
+/* Wakes the main loop after delay seconds; a negative delay cancels. */
+static void
+waker_set(double delay)
+{
+	pthread_mutex_lock(&waker_lock);
+	waker_deadline = delay < 0 ? 0 : wall_now() + delay;
+	pthread_cond_signal(&waker_cond);
+	pthread_mutex_unlock(&waker_lock);
+}
+
+static void
+schedule_wake(void)
+{
+	double	now, age, since, phase, delay, d;
+
+	now = GetTime();
+	age = now - status_at;
+	if (now - flash_at < FLASH_SECONDS ||
+	    (age > STATUS_SECONDS - STATUS_FADE && age < STATUS_SECONDS)) {
+		DisableEventWaiting();
+		waker_set(-1);
+		return;
+	}
+
+	/* Next caret blink. */
+	since = now - input_changed_at;
+	if (since < CARET_STEADY) {
+		delay = CARET_STEADY - since;
+	} else if ((phase = fmod(since, CARET_PERIOD)) < CARET_ON) {
+		delay = CARET_ON - phase;
+	} else {
+		delay = CARET_PERIOD - phase;
+	}
+
+	if (age < STATUS_SECONDS - STATUS_FADE) {
+		d = STATUS_SECONDS - STATUS_FADE - age;
+		delay = fmin(delay, d);
+	}
+	if (state.speaker >= 0) {
+		d = 1 - fmod(wall_now() - state.speaker_since, 1.0);
+		delay = fmin(delay, d);
+	}
+
+	EnableEventWaiting();
+	waker_set(delay + 0.005);
+}
+
 int
 main(void)
 {
@@ -1786,6 +1889,11 @@ main(void)
 	dpi = GetWindowScaleDPI().x;
 	init_fonts();
 	input_changed_at = GetTime();
+	if (pthread_create(&waker, NULL, waker_main, NULL) != 0) {
+		TraceLog(LOG_ERROR, "suq: can't start waker thread");
+		CloseWindow();
+		return 1;
+	}
 
 	while (!WindowShouldClose()) {
 		dpi = GetWindowScaleDPI().x;
@@ -1794,8 +1902,15 @@ main(void)
 		}
 		BeginDrawing();
 		draw();
+		schedule_wake();
 		EndDrawing();
 	}
+
+	pthread_mutex_lock(&waker_lock);
+	waker_quit = true;
+	pthread_cond_signal(&waker_cond);
+	pthread_mutex_unlock(&waker_lock);
+	pthread_join(waker, NULL);
 
 	for (i = 0; i < font_cache_len; i++) {
 		if (face_path[font_cache[i].face] != NULL) {
