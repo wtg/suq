@@ -17,6 +17,19 @@ git submodule update --init
 
 Remove `build/raylib` to rebuild raylib after updating the submodule.
 
+## Install
+
+```sh
+./install.sh      # build and install as a desktop app
+./install.sh -u   # uninstall
+```
+
+On macOS this creates `/Applications/Suq.app` (set `$APPDIR` to install elsewhere).
+On Linux and BSD it installs `~/.local/bin/suq` and a `suq.desktop` launcher entry
+(set `$PREFIX` to change `~/.local`).
+raylib is linked statically, so the app depends only on libraries that ship with the OS;
+the script refuses to install a binary that links anything else.
+
 ## Use
 
 |Key                    |Action                                                                                               |
