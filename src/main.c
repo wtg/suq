@@ -23,15 +23,19 @@
 
 #include "queue.h"
 
-#define C_BG		(Color){ 16, 17, 20, 255 }
-#define C_PANEL		(Color){ 25, 27, 32, 255 }
-#define C_RAISED	(Color){ 37, 40, 48, 255 }
-#define C_LINE		(Color){ 42, 45, 53, 255 }
-#define C_FAINT		(Color){ 92, 97, 108, 255 }
-#define C_DIM		(Color){ 140, 145, 155, 255 }
-#define C_TEXT		(Color){ 212, 215, 221, 255 }
-#define C_BRIGHT	(Color){ 250, 250, 251, 255 }
-#define C_ACCENT	(Color){ 242, 184, 75, 255 }
+#define C_BG		(Color){ 24, 24, 24, 255 }
+#define C_PANEL		(Color){ 32, 32, 32, 255 }
+#define C_LINE		(Color){ 106, 106, 102, 255 }
+#define C_FAINT		(Color){ 158, 158, 152, 255 }
+#define C_DIM		(Color){ 187, 187, 180, 255 }
+#define C_TEXT		(Color){ 219, 219, 212, 255 }
+#define C_BRIGHT	(Color){ 244, 244, 240, 255 }
+#define C_INVERSE_DIM	(Color){ 85, 85, 80, 255 }
+
+#define CONTENT_INSET	16
+#define ROW_HEIGHT	28
+#define BODY_SIZE	17
+#define STATUS_SIZE	14
 
 #define MAX_SUGGESTIONS	6
 #define HISTORY		64
@@ -184,9 +188,8 @@ static float		 draw_text(Face, float, float, const char *, float,
 static float		 draw_text_right(Face, float, const char *, float,
 			    float, Color);
 static const char	*fit(Face, float, const char *, float);
-static void		 rounded(float, float, float, float, float, Color);
 static void		 draw_hints(const Hint *, int, float, float, float,
-			    float);
+			    float, bool);
 static int		 match_score(const char *, const char *);
 static int		 compare_candidates(const void *, const void *);
 static void		 refresh_suggestions(void);
@@ -219,7 +222,7 @@ static void		 draw_match(const char *, float, float, float, float,
 static void		 draw_suggestions(float, float, float, float);
 static void		 draw_prompt(float, float, float, float, float);
 static void		 draw_footer(float, float, float, float);
-static float		 draw_panel(float, float, float);
+static float		 draw_panel(float, float);
 static void		 draw_help(float);
 static void		 draw_reset(float);
 static void		 draw(void);
@@ -668,33 +671,26 @@ fit(Face face, float size, const char *t, float max_width)
 }
 
 static void
-rounded(float x, float y, float w, float h, float radius, Color c)
-{
-	float	shortest;
-
-	shortest = w < h ? w : h;
-	DrawRectangleRounded((Rectangle){ x, y, w, h },
-	    shortest > 0 ? 2 * radius / shortest : 0, 8, c);
-}
-
-static void
 draw_hints(const Hint *hints, int n, float x, float y, float size,
-    float max_x)
+    float max_x, bool inverse)
 {
 	float	gap, w;
+	Face	key_face;
 	int	i;
 
 	gap = size * 1.4f;
+	key_face = inverse ? FACE_MONO : FACE_SANS;
 	for (i = 0; i < n; i++) {
-		w = text_width(FACE_SANS, size, 0, hints[i].key) + size * 0.4f +
+		w = text_width(key_face, size, 0, hints[i].key) + size * 0.4f +
 		    text_width(FACE_SANS, size, 0, hints[i].label);
 		if (x + w > max_x) {
 			break;
 		}
-		x += draw_text(FACE_SANS, size, 0, hints[i].key, x, y, C_DIM) +
+		x += draw_text(key_face, size, 0, hints[i].key, x, y,
+		    inverse ? C_BG : C_DIM) +
 		    size * 0.4f;
 		x += draw_text(FACE_SANS, size, 0, hints[i].label, x, y,
-		    C_FAINT) + gap;
+		    inverse ? C_INVERSE_DIM : C_FAINT) + gap;
 	}
 }
 
@@ -1248,9 +1244,9 @@ draw_speaker(float s, float x0, float x1, float y)
 	int		 i, level;
 
 	label_size = 12 * s;
-	name_size = 54 * s;
+	name_size = 40 * s;
 	meta_size = 15 * s;
-	timer_size = 34 * s;
+	timer_size = 28 * s;
 
 	draw_text(FACE_SANS, label_size, 2 * s, "SPEAKING", x0, y, C_FAINT);
 	y += label_size + 10 * s;
@@ -1285,7 +1281,7 @@ draw_speaker(float s, float x0, float x1, float y)
 	}
 	draw_text(FACE_SANS, size, 0, fit(FACE_SANS, size, name, room), x0,
 	    y + (name_size - size) * 0.6f,
-	    fade_to(C_BRIGHT, C_ACCENT, flash_amount(state.speaker)));
+	    fade_to(C_BRIGHT, C_DIM, flash_amount(state.speaker)));
 	y += name_size * 1.12f;
 
 	spoke_on = NULL;
@@ -1348,9 +1344,9 @@ draw_queue(float s, float x0, float x1, float top, float bottom)
 	int		 fits, shown, first, row, i, who, turns, above, below;
 
 	l = q_active_c(&state);
-	row_h = 40 * s;
-	name_size = 21 * s;
-	small_size = 15 * s;
+	row_h = ROW_HEIGHT * s;
+	name_size = BODY_SIZE * s;
+	small_size = STATUS_SIZE * s;
 
 	if (l->len == 0) {
 		draw_text(FACE_SANS, small_size, 0, state.depth > 1 ?
@@ -1372,19 +1368,17 @@ draw_queue(float s, float x0, float x1, float top, float bottom)
 		text_y = y + (row_h - name_size) / 2;
 
 		if ((glow = flash_amount(who)) > 0) {
-			rounded(x0 - 14 * s, y, x1 - x0 + 28 * s, row_h, 8 * s,
-			    Fade(C_ACCENT, 0.22f * glow));
+			DrawRectangleRec((Rectangle){ x0, y, x1 - x0,
+			    row_h }, Fade(C_TEXT, 0.22f * glow));
 		}
 		if (i == selected) {
-			rounded(x0 - 14 * s, y, x1 - x0 + 28 * s, row_h, 8 * s,
-			    C_RAISED);
-			rounded(x0 - 14 * s, y + 9 * s, 3 * s, row_h - 18 * s,
-			    1.5f * s, C_ACCENT);
+			DrawRectangleRec((Rectangle){ x0, y, x1 - x0,
+			    row_h }, C_BRIGHT);
 		}
 
 		snprintf(num, sizeof(num), "%d", i + 1);
 		draw_text_right(FACE_MONO, small_size, num, x0 + 22 * s,
-		    y + (row_h - small_size) / 2, i == 0 ? C_ACCENT : C_FAINT);
+		    y + (row_h - small_size) / 2, i == selected ? C_BG : C_FAINT);
 
 		note = NULL;
 		turns = q_turns(&state, l, who);
@@ -1396,11 +1390,15 @@ draw_queue(float s, float x0, float x1, float top, float bottom)
 		note_w = 0;
 		if (note != NULL) {
 			note_w = draw_text_right(FACE_SANS, small_size, note,
-			    x1, y + (row_h - small_size) / 2, C_FAINT);
+			    x1 - 8 * s, y + (row_h - small_size) / 2,
+			    i == selected ? C_INVERSE_DIM : C_FAINT);
 		}
 
 		name_x = x0 + 40 * s;
-		c = i == 0 || i == selected ? C_BRIGHT : C_TEXT;
+		c = i == 0 ? C_BRIGHT : C_TEXT;
+		if (i == selected) {
+			c = C_BG;
+		}
 		draw_text(FACE_SANS, name_size, 0, fit(FACE_SANS, name_size,
 		    state.names[who], x1 - name_x - note_w - 20 * s), name_x,
 		    text_y, c);
@@ -1442,7 +1440,7 @@ draw_match(const char *name, float x, float y, float size, float max_w,
 		hit = str_ifind(buf, input);
 	}
 
-	rest = active ? C_TEXT : C_DIM;
+	rest = active ? C_INVERSE_DIM : C_DIM;
 	if (hit == NULL) {
 		draw_text(FACE_SANS, size, 0, buf, x, y, rest);
 		return;
@@ -1450,7 +1448,7 @@ draw_match(const char *name, float x, float y, float size, float max_w,
 	snprintf(seg, sizeof(seg), "%.*s", (int)(hit - buf), buf);
 	x += draw_text(FACE_SANS, size, 0, seg, x, y, rest);
 	snprintf(seg, sizeof(seg), "%.*s", input_len, hit);
-	x += draw_text(FACE_SANS, size, 0, seg, x, y, C_BRIGHT);
+	x += draw_text(FACE_SANS, size, 0, seg, x, y, active ? C_BG : C_BRIGHT);
 	draw_text(FACE_SANS, size, 0, hit + strlen(seg), x, y, rest);
 }
 
@@ -1465,22 +1463,22 @@ draw_suggestions(float s, float x, float w, float bottom)
 	if (suggestion_count == 0) {
 		return;
 	}
-	row_h = 34 * s;
-	size = 18 * s;
-	small = 14 * s;
-	inset = 6 * s;
+	row_h = ROW_HEIGHT * s;
+	size = BODY_SIZE * s;
+	small = STATUS_SIZE * s;
+	inset = 1 / dpi;
 	h = suggestion_count * row_h + 2 * inset;
 	y = bottom - h;
-	rounded(x - 1, y - 1, w + 2, h + 2, 10 * s, C_LINE);
-	rounded(x, y, w, h, 10 * s, C_PANEL);
+	DrawRectangleRec((Rectangle){ x, y, w, h }, C_PANEL);
+	DrawRectangleLinesEx((Rectangle){ x, y, w, h }, inset, C_LINE);
 
 	l = q_active_c(&state);
 	for (i = 0; i < suggestion_count; i++) {
 		who = suggestions[i];
 		ry = y + h - inset - (i + 1) * row_h;
 		if (i == suggestion_sel) {
-			rounded(x + inset, ry, w - 2 * inset, row_h, 7 * s,
-			    C_RAISED);
+			DrawRectangleRec((Rectangle){ x + inset, ry,
+			    w - 2 * inset, row_h }, C_BRIGHT);
 		}
 
 		note[0] = '\0';
@@ -1496,7 +1494,7 @@ draw_suggestions(float s, float x, float w, float bottom)
 		}
 		note_w = draw_text_right(FACE_SANS, small, note, x + w - 18 * s,
 		    ry + (row_h - small) / 2,
-		    who == state.speaker || pos >= 0 ? C_ACCENT : C_FAINT);
+		    i == suggestion_sel ? C_INVERSE_DIM : C_FAINT);
 
 		draw_match(state.names[who], x + 18 * s,
 		    ry + (row_h - size) / 2, size, w - 54 * s - note_w,
@@ -1512,28 +1510,27 @@ draw_prompt(float s, float x, float w, float y, float h)
 	double		 since;
 	float		 size, text_y, tx;
 
-	size = 21 * s;
+	size = BODY_SIZE * s;
 	text_y = y + (h - size) / 2;
-	rounded(x, y, w, h, 10 * s, C_PANEL);
+	DrawRectangleRec((Rectangle){ x, y, w, h }, C_PANEL);
+	DrawRectangleLinesEx((Rectangle){ x, y, w, h }, 1 / dpi,
+	    selected < 0 ? C_DIM : C_LINE);
 
 	tx = x + 18 * s;
-	draw_text(FACE_SANS, size, 0, "+", tx, text_y,
-	    input_len > 0 ? C_ACCENT : C_FAINT);
-	tx += 26 * s;
+	tx += draw_text(FACE_SANS, size, 0, "Add speaker:", tx, text_y,
+	    selected < 0 ? C_TEXT : C_DIM) + 12 * s;
 
 	if (input_len > 0) {
 		tx += draw_text(FACE_SANS, size, 0, input, tx, text_y,
 		    C_BRIGHT);
-	} else if (selected < 0) {
-		draw_text(FACE_SANS, size, 0, "Add a speaker", tx + 3 * s,
-		    text_y, C_FAINT);
 	}
 
 	/* Steady while typing, then a slow blink. */
 	since = GetTime() - input_changed_at;
-	if (since < CARET_STEADY || fmod(since, CARET_PERIOD) < CARET_ON) {
+	if (selected < 0 &&
+	    (since < CARET_STEADY || fmod(since, CARET_PERIOD) < CARET_ON)) {
 		DrawRectangleRec((Rectangle){ snap(tx + 1 * s), text_y + 1 * s,
-		    fmaxf(2 * s, 1), size }, C_ACCENT);
+		    fmaxf(2 * s, 1), size }, C_TEXT);
 	}
 
 	if (suggestion_sel < 0) {
@@ -1557,11 +1554,11 @@ draw_footer(float s, float x0, float x1, float y)
 	Hint		 hints[8];
 	char		 totals[64];
 	double		 age;
-	float		 size, totals_w, max_x, alpha;
+	float		 size, totals_w, alpha;
 	bool		 picked;
 	int		 i, t, turns, people, n;
 
-	size = 13.5f * s;
+	size = STATUS_SIZE * s;
 
 	/* Right: totals for the active queue level. */
 	l = q_active_c(&state);
@@ -1575,7 +1572,9 @@ draw_footer(float s, float x0, float x1, float y)
 	    plural(people, "speaker", "speakers"),
 	    plural(turns, "turn", "turns"));
 	totals_w = draw_text_right(FACE_SANS, size, totals, x1, y, C_FAINT);
-	max_x = x1 - totals_w - 24 * s;
+	/* Genera gives contextual commands and persistent status separate lines. */
+	DrawRectangleRec((Rectangle){ x0, snap(y - 26 * s), x1 - x0,
+	    22 * s }, C_BRIGHT);
 
 	if ((age = GetTime() - status_at) < STATUS_SECONDS) {
 		alpha = 1;
@@ -1583,9 +1582,9 @@ draw_footer(float s, float x0, float x1, float y)
 			alpha = (float)((STATUS_SECONDS - age) / STATUS_FADE);
 		}
 		draw_text(FACE_SANS, size, 0,
-		    fit(FACE_SANS, size, status, max_x - x0), x0, y,
-		    Fade(C_ACCENT, alpha));
-		return;
+		    fit(FACE_SANS, size, status, x1 - totals_w - 24 * s - x0),
+		    x0, y,
+		    Fade(C_TEXT, alpha));
 	}
 
 	n = 0;
@@ -1628,11 +1627,11 @@ draw_footer(float s, float x0, float x1, float y)
 		hints[n++] = (Hint){ mod("Z"), "undo" };
 		hints[n++] = (Hint){ "?", "help" };
 	}
-	draw_hints(hints, n, x0, y, size, max_x);
+	draw_hints(hints, n, x0 + 8 * s, y - 22 * s, size, x1 - 8 * s, true);
 }
 
 static float
-draw_panel(float s, float w, float h)
+draw_panel(float w, float h)
 {
 	float	sw, sh, x, y;
 
@@ -1641,8 +1640,8 @@ draw_panel(float s, float w, float h)
 	DrawRectangle(0, 0, (int)sw + 1, (int)sh + 1, Fade(BLACK, 0.6f));
 	x = roundf((sw - w) / 2);
 	y = roundf((sh - h) / 2);
-	rounded(x - 1, y - 1, w + 2, h + 2, 14 * s, C_LINE);
-	rounded(x, y, w, h, 14 * s, C_PANEL);
+	DrawRectangleRec((Rectangle){ x, y, w, h }, C_PANEL);
+	DrawRectangleLinesEx((Rectangle){ x, y, w, h }, 1 / dpi, C_LINE);
 	return y;
 }
 
@@ -1694,7 +1693,7 @@ draw_help(float s)
 	}
 	key_col += 24 * s;
 	w = fminf(600 * s, GetScreenWidth() - 32.0f);
-	y = draw_panel(s, w, h) + pad;
+	y = draw_panel(w, h) + pad;
 	x = (GetScreenWidth() - w) / 2 + pad;
 
 	draw_text(FACE_SANS, 22 * s, 0, "Keys", x, y, C_BRIGHT);
@@ -1731,7 +1730,7 @@ draw_reset(float s)
 	pad = 28 * s;
 	w = fminf(460 * s, GetScreenWidth() - 32.0f);
 	h = 2 * pad + 112 * s;
-	y = draw_panel(s, w, h) + pad;
+	y = draw_panel(w, h) + pad;
 	x = (GetScreenWidth() - w) / 2 + pad;
 	draw_text(FACE_SANS, 22 * s, 0, "Start fresh?", x, y, C_BRIGHT);
 	y += 38 * s;
@@ -1741,41 +1740,39 @@ draw_reset(float s)
 	hints[0] = (Hint){ K_ENTER, "reset" };
 	hints[1] = (Hint){ cat(K_SHIFT, K_ENTER), "also forget names" };
 	hints[2] = (Hint){ "esc", "cancel" };
-	draw_hints(hints, nitems(hints), x, y, 14 * s, x + w - 2 * pad);
+	draw_hints(hints, nitems(hints), x, y, 14 * s, x + w - 2 * pad, false);
 }
 
 static void
 draw(void)
 {
 	float	s, sw, sh, pad, x0, x1, y;
-	float	footer_y, prompt_h, prompt_y, box_x, box_w;
+	float	footer_y, prompt_h, prompt_y;
 
 	s = zoom;
 	sw = (float)GetScreenWidth();
 	sh = (float)GetScreenHeight();
-	pad = roundf(fminf(40 * s, sw * 0.06f));
+	pad = snap(CONTENT_INSET * s);
 	x0 = pad;
 	x1 = sw - pad;
 
 	ClearBackground(C_BG);
 
 	y = draw_speaker(s, x0, x1, pad);
-	y += 26 * s;
+	y += 16 * s;
 	DrawRectangleRec((Rectangle){ x0, snap(y), x1 - x0,
-	    fmaxf(1 / dpi, 1 * s / 2) }, C_LINE);
-	y += 24 * s;
+	    1 / dpi }, C_LINE);
+	y += 8 * s;
 	draw_breadcrumb(s, x0, x1, y);
-	y += 32 * s;
+	y += 24 * s;
 
 	footer_y = sh - pad * 0.75f - 14 * s;
-	prompt_h = 50 * s;
-	prompt_y = footer_y - 18 * s - prompt_h;
-	box_x = x0 - 14 * s;
-	box_w = x1 - x0 + 28 * s;
+	prompt_h = 32 * s;
+	prompt_y = footer_y - 34 * s - prompt_h;
 
-	draw_queue(s, x0, x1, y, prompt_y - 14 * s);
-	draw_suggestions(s, box_x, box_w, prompt_y - 8 * s);
-	draw_prompt(s, box_x, box_w, prompt_y, prompt_h);
+	draw_queue(s, x0, x1, y, prompt_y - 8 * s);
+	draw_suggestions(s, x0, x1 - x0, prompt_y - 8 * s);
+	draw_prompt(s, x0, x1 - x0, prompt_y, prompt_h);
 	draw_footer(s, x0, x1, footer_y);
 
 	if (overlay == OVERLAY_HELP) {
