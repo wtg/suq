@@ -31,6 +31,12 @@ Linux)
 	PLATFORM_CFLAGS="-I/usr/X11R6/include -I/usr/local/include"
 	LIBS="-L/usr/X11R6/lib -L/usr/local/lib -lGL -lX11 -lm -lpthread"
 	;;
+# MSYS2 MinGW shells (uname is MINGW64_NT-..., UCRT64_NT-..., CLANG64_NT-...)
+MINGW*|UCRT*|CLANG*)
+	GLFW_FLAGS=""
+	PLATFORM_CFLAGS=""
+	LIBS="-static -mwindows -lopengl32 -lgdi32 -lwinmm -lpthread"
+	;;
 *)
 	echo "build.sh: unsupported platform $(uname)" >&2
 	exit 1

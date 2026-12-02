@@ -4,6 +4,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(_WIN32)
+#include <windows.h>
+#endif
+
 #include "queue.h"
 
 #define SAVE_MAGIC "suq 1"
@@ -399,7 +403,17 @@ q_save(const Queue *q, const char *path)
 
         ok = !ferror(f);
         ok = fclose(f) == 0 && ok;
-        return ok && rename(tmp, path) == 0;
+        if (!ok)
+                return false;
+#if defined(_WIN32)
+        /* rename() fails on Windows when the destination exists. */
+        return MoveFileExA(tmp,
+                           path,
+                           MOVEFILE_REPLACE_EXISTING |
+                                   MOVEFILE_WRITE_THROUGH) != 0;
+#else
+        return rename(tmp, path) == 0;
+#endif
 }
 
 static bool
