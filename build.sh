@@ -22,7 +22,7 @@ Darwin)
 	    -framework CoreAudio -framework CoreVideo -framework QuartzCore"
 	;;
 Linux)
-	GLFW_FLAGS=""
+	GLFW_FLAGS="-D_GLFW_X11"
 	PLATFORM_CFLAGS="-D_GNU_SOURCE"
 	LIBS="-lGL -lm -lpthread -ldl -lrt -lX11"
 	;;
