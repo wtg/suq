@@ -17,7 +17,9 @@ fi
 check_static() {
 	case "$(uname)" in
 	Darwin)
-		libs=$(otool -L "$1" | tail -n +2 | awk '{ print $1 }' |
+		# Libraries are the indented lines; universal binaries also
+		# have an unindented header line per architecture.
+		libs=$(otool -L "$1" | awk '/^[ \t]/ { print $1 }' |
 		    grep -v -e '^/System/Library/' -e '^/usr/lib/' || true)
 		;;
 	*)
