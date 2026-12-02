@@ -17,6 +17,8 @@ git submodule update --init
 
 Remove `build/raylib` to rebuild raylib after updating the submodule.
 
+On Windows, run the scripts from an MSYS2 UCRT64 shell with mingw-w64-ucrt-x86_64-gcc installed (`CC=gcc ./build.sh`).
+
 ## Install
 
 ```sh

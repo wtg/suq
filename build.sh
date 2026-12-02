@@ -22,7 +22,7 @@ Darwin)
 	    -framework CoreAudio -framework CoreVideo -framework QuartzCore"
 	;;
 Linux)
-	GLFW_FLAGS=""
+	GLFW_FLAGS="-D_GLFW_X11"
 	PLATFORM_CFLAGS="-D_GNU_SOURCE"
 	LIBS="-lGL -lm -lpthread -ldl -lrt -lX11"
 	;;
@@ -30,6 +30,12 @@ Linux)
 	GLFW_FLAGS=""
 	PLATFORM_CFLAGS="-I/usr/X11R6/include -I/usr/local/include"
 	LIBS="-L/usr/X11R6/lib -L/usr/local/lib -lGL -lX11 -lm -lpthread"
+	;;
+# MSYS2 MinGW shells (uname is MINGW64_NT-..., UCRT64_NT-..., CLANG64_NT-...)
+MINGW*|UCRT*|CLANG*)
+	GLFW_FLAGS=""
+	PLATFORM_CFLAGS=""
+	LIBS="-static -mwindows -lopengl32 -lgdi32 -lwinmm -lpthread"
 	;;
 *)
 	echo "build.sh: unsupported platform $(uname)" >&2

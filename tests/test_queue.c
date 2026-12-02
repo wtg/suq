@@ -171,6 +171,8 @@ test_save_and_load_round_trip(void)
         q.speaker_since = 1234.5;
 
         CHECK(q_save(&q, path));
+        /* Saving over an existing file must work (fails with rename() on Windows). */
+        CHECK(q_save(&q, path));
         CHECK(q_load(&loaded, path));
         CHECK(loaded.name_count == q.name_count);
         CHECK(strcmp(loaded.names[2], "Zoë") == 0);
